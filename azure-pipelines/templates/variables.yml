@@ -13,6 +13,18 @@ variables:
     value: 'synapse-private'
   - name: runnerResourceGroup
     value: 'rg-synapse-poc-runner-wus3'
+  - name: networkSubscription
+    value: 'your-network-subscription'
+  - name: networkResourceGroup
+    value: 'your-network-resource-group'
+  - name: networkVnetName
+    value: 'your-network-vnet'
+  # Required: existing endpoint subnet in the shared VNet (not the runner subnet).
+  - name: networkEndpointSubnet
+    value: ''
+  # Test exception only. A customer deployment requires a separate networking subscription.
+  - name: allowSameSubscriptionNetwork
+    value: 'false'
   - name: runnerLocation
     value: 'westus3'
   - name: runnerVmSize

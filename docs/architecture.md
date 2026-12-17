@@ -84,9 +84,11 @@ lifecycle/rollback. It has no public IP. Basic Bastion provides browser RDP thro
 `AzureBastionSubnet`; a NAT Gateway supplies explicit outbound internet access for GitHub,
 Azure APIs and prerequisite downloads. The runner subnet accepts RDP only from Bastion.
 
-Shared private DNS zones and VNet links are created once. The separately deployed
+The runner stays in its own VNet. Existing routes/peering and DNS forwarding or VNet links
+connect it to the shared networking subscription; bootstrap does not manage those links.
+The networking team supplies the endpoint subnet and four private DNS zones. The separately deployed
 [connectivity template](../infra/runner/connectivity.bicep) creates Storage blob/dfs and Synapse
-Dev/Sql/SqlOnDemand private endpoints for each environment, even when target resources are in
+Dev/Sql/SqlOnDemand private endpoints in the network RG for each environment, even when target resources are in
 East US 2. It does not relocate resources or disable public access. Synapse's managed VNet
 is separate; private endpoints for this runner do not establish the integration runtime's
 outbound storage access.

@@ -126,7 +126,8 @@ the reusable workflow does not automatically receive all repository secrets.
       runner settings in [the shared pipeline variables](../azure-pipelines/templates/variables.yml);
       replace all placeholders. Workspace names come from Bicep outputs. Service connection and
       pool names must be configured in YAML for compile-time authorization.
-- [ ] Keep source in GitHub and authorize the ADO GitHub integration for checkout/PR status checks.
+- [ ] Authorize checkout from the chosen source: Azure Repos with branch-policy build validation,
+      or a GitHub-connected repository with the ADO GitHub integration.
 - [ ] Create a dedicated ADO shared runner resource group and the runner WIF service connection;
       grant bootstrap shared-RG Contributor and subscription SKU/quota metadata reads.
 - [ ] Pre-create the private Windows agent pool/project queue and authorize only the intended
@@ -190,13 +191,10 @@ Before the first infrastructure promotion:
   private endpoints targeting all environments. No public IP is assigned to the VM.
 - Grant the bootstrap identity Contributor on the shared resource group, plus subscription
   metadata reads for VM SKU and regional quota checks. Grant each environment deployment identity
-  `Microsoft.Resources/deployments/read` on the shared `shared-runner` deployment as well as
-  permission to deploy/read the connectivity deployment, join the shared endpoint subnet and
+  permission in the **networking subscription** to read the VNet, deploy/read the connectivity deployment, join the shared endpoint subnet and
   private DNS zones, create private endpoints/zone groups/NICs, and approve endpoint connections
-  on its target Storage/Synapse resources. Shared-RG Contributor is a PoC alternative to a
-  narrower custom connectivity role, but includes VM administration and weakens isolation.
-  These shared-RG grants must cover each environment service connection's service principal,
-  not only the runner bootstrap identity; environment-RG access does not extend to the shared RG.
+  on its target Storage/Synapse resources. Configure the existing endpoint subnet and runner DNS/routing
+  per the [shared networking procedure](deployment-runbook.md#shared-networking-subscription-both-ci-platforms).
 - Grant human jumpbox users the required Bastion/VM/NIC Reader permissions and provide the local
   VM credentials through an approved secret channel. Basic Bastion uses browser RDP; native
   client/tunneling features require a different Bastion SKU.
@@ -209,8 +207,7 @@ Before the first infrastructure promotion:
 
 For ADO, approve outbound agent/artifact/log/download endpoints in addition to GitHub checkout,
 Azure and installer endpoints. Grant environment identities the same shared connectivity
-permissions listed above in the **ADO** runner group. Keep the runner and environment groups in
-the same subscription for the current helper scripts. Use only one CI platform as deployment
+permissions listed above in the **networking** group, not the ADO runner group. Use only one CI platform as deployment
 authority per environment: GitHub and ADO environment locks do not coordinate across platforms.
 
 - [ ] Confirm whether **public network access** is acceptable for the PoC (default assumption —

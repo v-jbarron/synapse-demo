@@ -31,7 +31,7 @@ param nodeCountMin int = 3
 param nodeCountMax int = 3
 
 @description('Spark version.')
-param sparkVersion string = '3.3'
+param sparkVersion string = '3.5'
 
 @description('Idle minutes before the Spark pool auto-pauses.')
 param autoPauseDelayInMinutes int = 15

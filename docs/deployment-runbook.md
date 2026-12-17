@@ -181,7 +181,7 @@ Do not add PR jobs or fork checkouts to it. Environment approval is not VM-level
 
    | Setting | Location |
    | --- | --- |
-   | `RUNNER_RESOURCE_GROUP` | Repository Actions variable (recommended); shared resource group name. Environment variables can override it; use the same value in `runner`, `dev`, `test`, and `prod`. |
+   | `RUNNER_RESOURCE_GROUP` | Runner bootstrap resource group (repository or `runner` Environment variable). |
    | `RUNNER_APP_ID` | Repository Actions variable; GitHub App ID |
    | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | `runner` Environment secrets; alternatively repository secrets `RUNNER_AZURE_CLIENT_ID`, `RUNNER_AZURE_TENANT_ID`, `RUNNER_AZURE_SUBSCRIPTION_ID` |
    | `RUNNER_ADMIN_PASSWORD` | `runner` Environment secret or repository secret; strong local Windows administrator password |
@@ -196,11 +196,11 @@ Do not add PR jobs or fork checkouts to it. Environment approval is not VM-level
    Approve CIDRs before the first deployment. `AzureBastionSubnet` must be /26 or larger.
    Do not change existing subnet address ranges without a separate network migration.
 5. Grant each environment deployment identity permissions for the shared connectivity deployment:
-   deployment read/write (including `Microsoft.Resources/deployments/read` on `shared-runner`),
+   deployment read/write and VNet read in the networking resource group,
    private endpoint and zone-group create/read/write, subnet join,
    DNS-zone join and any endpoint-created NIC operations. Also allow endpoint connection approval
    on its environment's Storage/Synapse resources. A dedicated custom role is preferable;
-   Contributor on the shared RG is simpler for a PoC but grants VM control as well.
+   do not grant the environment identity runner VM control for connectivity.
 6. Retain each publishing identity's **Storage Blob Data Contributor** and **Synapse Artifact
    Publisher** assignments. A runner's network location does not grant either permission.
 
@@ -276,19 +276,9 @@ dev deployment; packaging runs independently. A failed bootstrap prevents promot
 The runner resource group is read directly from `${{ vars.RUNNER_RESOURCE_GROUP }}`, not a
 workflow input. Set it under repository **Settings > Secrets and variables > Actions >
 Variables > New repository variable**, named `RUNNER_RESOURCE_GROUP`, with the existing shared
-resource group name as its value. This supplies the same default to bootstrap, promotion,
-and rollback.
+resource group name as its value. Only bootstrap needs this variable.
 
-Environment-scoped variables take precedence over the repository variable. Bootstrap uses the
-protected `runner` Environment; private-connectivity deployment and rollback use the target
-`dev`, `test`, or `prod` Environment. If using Environment variables instead, configure
-`RUNNER_RESOURCE_GROUP` with the same shared resource group name in all four Environments under
-**Settings > Environments > [environment] > Environment variables**. Setting it only on
-`runner` does not make it available to the other Environments. Bootstrap fails its configuration
-check before Azure deployment if the variable is missing.
-
-The shared deployment is named `shared-runner`; keep that name because connectivity resolves its
-outputs. It uses [the shared template](../infra/runner/main.bicep), not environment parameter files.
+The runner deployment is named `shared-runner`. It uses [the shared template](../infra/runner/main.bicep), not environment parameter files.
 Shared what-if precedes deployment. SKU restrictions and regional/family quota are checked again,
 but passing those checks does not guarantee instantaneous Azure allocation capacity.
 
@@ -351,11 +341,40 @@ checks GitHub status is online with `synapse-private`, not just that Azure repor
 For an abandoned registration after VM replacement, remove the stale runner in repository
 **Settings > Actions > Runners** before retrying; do not silently replace another runner.
 
-Each environment deployment subsequently applies
-[connectivity.bicep](../infra/runner/connectivity.bicep) into the shared RG, using the workspace's
-actual default data lake resource ID. Endpoint deployments are named `connectivity-dev`,
-`connectivity-test`, and `connectivity-prod`; DNS zones and links are shared and owned only by
-the bootstrap template. Target regions are preserved, including checked-in East US 2 test/prod.
+#### Shared networking subscription (both CI platforms)
+
+Set these non-secret inputs before deployment. For ADO use [variables.yml](../azure-pipelines/templates/variables.yml);
+for GitHub use Actions variables available to the target environment.
+
+| ADO | GitHub | Value |
+|---|---|---|
+| `networkSubscription` | `NETWORK_SUBSCRIPTION` | `your-network-subscription`; use its GUID if the name is ambiguous |
+| `networkResourceGroup` | `NETWORK_RESOURCE_GROUP` | `your-network-resource-group` |
+| `networkVnetName` | `NETWORK_VNET_NAME` | `your-network-vnet` |
+| `networkEndpointSubnet` | `NETWORK_ENDPOINT_SUBNET` | **Required:** actual existing endpoint subnet name; no default |
+| `allowSameSubscriptionNetwork` | `ALLOW_SAME_SUBSCRIPTION_NETWORK` | Defaults to `false`; set `true` only for an intentional single-subscription rehearsal |
+
+Before deploying the workload, the environment job resolves the network subscription to its GUID,
+rejects an accidental same-subscription target, and reads the endpoint subnet and four zones with
+the deployment identity. This read-only check does not prove write permissions or network reachability;
+the endpoint deployment and subsequent runner connectivity checks exercise those separately.
+
+The network team supplies the VNet/subnet, the Storage blob/dfs and Synapse dev/sql private DNS
+zones in that group, and DNS links or forwarding and routes from the runner VNet. Peering by itself
+does not provide private DNS resolution. Register `Microsoft.Network` in both subscriptions and
+grant the environment identity the cross-subscription permissions described above (same tenant).
+
+[connectivity.bicep](../infra/runner/connectivity.bicep) creates five endpoints and their DNS
+zone groups in the network RG, in the VNet's actual region. Synapse and its default storage
+account stay in their workload subscription. Check that `pe-<environment>-*` names in the
+network RG are available or already belong to this deployment.
+
+**Existing environments:** Incremental deployment does not move or delete the old endpoints,
+zones or VNet links. Coordinate DNS cutover with the network team: runner-linked legacy zones
+can mask the new records. Verify each endpoint is Approved and that the runner resolves each
+hostname to the **new endpoint IP**, not just any private address. Validate connectivity from
+the runner and client networks before retiring legacy resources. Do not delete the runner VNet.
+
 The private-connectivity control plane uses the currently checked-out shared orchestration,
 including during environment rollback; environment rollback does not roll back the shared VM,
 network, or connectivity template. Environment Bicep/artifacts remain immutable packages.
@@ -761,8 +780,8 @@ excluded during template expansion. Automatic CI runs deploy only dev.
 
 ### Bootstrap identity, settings, and registration
 
-- Have an administrator create `runnerResourceGroup` in the same subscription as the environment
-  resource groups. Use a dedicated ADO resource group/VM, not the existing GitHub runner's
+- Have an administrator create `runnerResourceGroup` in the runner service connection's
+  subscription. Use a dedicated ADO resource group/VM, not the existing GitHub runner's
   group. The same Bicep topology is reused, not the GitHub runner registration.
 - Create the WIF ARM service connection named by `serviceConnection.runner`; authorize the
   bootstrap and infrastructure pipelines. Grant shared-RG Contributor plus the subscription
@@ -821,14 +840,14 @@ An ARM service connection does not provide private network access.
    is online in the pool and has all three demanded capabilities. Failed commands remain in
    Azure for diagnosis; completed Run Command resources/local protected payloads are removed.
    Before infrastructure deployment, grant each environment service connection's service
-   principal the shared-RG connectivity permissions in step 3 below. Bootstrap identity grants
-   and environment-RG grants do not grant the environment identity access to the shared RG.
+   principal the network-RG connectivity permissions in step 3 below. Bootstrap identity grants
+   and environment-RG grants do not grant the environment identity access to the network RG.
 2. Run infrastructure deployment from main. Hosted bootstrap and packaging are independent;
    Deploy_Dev waits for both. The same verified infra package then promotes dev -> test -> prod.
    Each private job performs WIF-authenticated what-if/deployment, resolves canonical Bicep
    outputs, reconciles private endpoints/DNS, and verifies private DNS/TCP access.
-3. Give each environment deployment identity permission on the shared RG to read/deploy
-   connectivity, read the `shared-runner` deployment (`Microsoft.Resources/deployments/read`),
+3. Give each environment deployment identity permission on the network RG to read/deploy
+   connectivity, read the shared networking VNet,
    join the endpoint subnet/DNS zones, and create endpoints/zone groups/NICs,
    plus endpoint approval on target Storage/Synapse resources. Shared-RG Contributor is a
    broad PoC option; a custom connectivity role is preferable. Keep existing environment
@@ -962,7 +981,7 @@ performed as part of producing this documentation. Recommended live validation c
 |---|---|---|
 | `AADSTS70021: No matching federated identity record found` | Federated credential subject doesn't match the actual GitHub Environment/branch or ADO service connection issuer/subject | Re-check subject string matches exactly (case-sensitive), including environment name |
 | `AuthorizationFailed` on deployment | Deployment identity lacks role assignment at the resource group scope, or assignment hasn't propagated yet (can take a few minutes) | Confirm role assignment scope/role; wait and retry |
-| `AuthorizationFailed` for `Microsoft.Resources/deployments/read` on shared `shared-runner` deployment | The environment service connection identity lacks shared runner RG access; bootstrap identity access alone is insufficient | Have an RBAC administrator grant that service principal shared-RG Contributor (broad PoC option) or the approved custom connectivity role, including deployment reads and endpoint/DNS/subnet permissions. Reader alone cannot deploy connectivity. Wait for propagation and rerun the pipeline for fresh credentials. Only bootstrap again if the deployment is confirmed missing |
+| `AuthorizationFailed` in the network RG | Environment identity lacks cross-subscription permissions | Verify the subscription selection and grant the environment service principal scoped deployment, VNet read, endpoint/DNS and subnet permissions. Rebuilding the runner does not fix network RG access. |
 | Pipeline succeeds but Synapse Studio unreachable | Public network access disabled, or agent/runner has no network path (private networking enabled) | Confirm `infra/parameters/<env>.bicepparam` networking values match intent; use a self-hosted agent with network access if private |
 | `what-if`/`validate` fails with resource provider error | Required resource provider not registered in subscription | Register providers listed in [customer-prerequisites.md](customer-prerequisites.md#1-azure-subscription-and-resource-group) |
 | Dedicated SQL pool cost higher than expected | Pool left running (not paused) | Ensure `enableDedicatedSqlPool` is `false` unless needed; pause pool manually if enabled; see [Cleanup](#cleanup) |

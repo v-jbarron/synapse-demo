@@ -37,6 +37,16 @@ function global:az {
     }
     $global:RunnerTestCalls.Add(@{ Arguments = $arguments; Body = $body })
     $text = $arguments -join ' '
+    if ($text -match '^account show') { return '11111111-1111-1111-1111-111111111111' }
+    if ($text -match '^cloud show') { return 'core.windows.net' }
+    if ($text -match '^network vnet subnet show') { return '/subnets/private-endpoints' }
+    if ($text -match '^network private-dns zone show') {
+        if ($global:RunnerTestMode -eq 'missing-sql-zone' -and 'privatelink.sql.azuresynapse.net' -in $arguments) {
+            $global:LASTEXITCODE = 1
+            return
+        }
+        return '/zones/existing'
+    }
     if ($text -match '^vm list-skus') {
         if ($global:RunnerTestMode -eq 'missing-sku') { return '[]' }
         return ConvertTo-Json -InputObject @(@{
@@ -84,11 +94,14 @@ function global:az {
             }
             return $global:RunnerTestDeployment | ConvertTo-Json -Depth 10
         }
-        if ($global:RunnerTestMode -in @('shared-access-denied', 'shared-deployment-missing')) {
+        throw "Unexpected deployment lookup: $text"
+    }
+    if ($text -match '^network vnet show') {
+        if ($global:RunnerTestMode -eq 'network-access-denied') {
             $global:LASTEXITCODE = 1
             return
         }
-        return '{"privateEndpointSubnetId":{"value":"/subnets/private"},"privateDnsZoneIds":{"value":{"blob":"/zones/blob","dfs":"/zones/dfs","dev":"/zones/dev","sql":"/zones/sql"}}}'
+        return 'westus'
     }
     if (($arguments -join ' ') -match '^synapse workspace show') {
         return '{"id":"/workspaces/dev","defaultDataLakeStorage":{"resourceId":"/storage/dev"}}'
@@ -181,27 +194,44 @@ try {
     $env:GITHUB_OUTPUT = $savedGitHubOutput
     $env:TF_BUILD = $savedTfBuild
 
-    & (Join-Path $scripts 'Set-SynapsePrivateConnectivity.ps1') -RunnerResourceGroup shared `
-        -EnvironmentResourceGroup dev -EnvironmentName dev -WorkspaceName $resolved.synapseWorkspaceName
+    $connectivity = Join-Path $scripts 'Set-SynapsePrivateConnectivity.ps1'
+    $preflight = Join-Path $scripts 'Test-SynapseNetworkTarget.ps1'
+    $networkArgs = @{
+        NetworkSubscription = 'shared-network'; NetworkResourceGroup = 'network-rg'
+        NetworkVnetName = 'network-vnet'; EndpointSubnetName = 'private-endpoints'
+    }
+    $same = '11111111-1111-1111-1111-111111111111'
+    $other = '22222222-2222-2222-2222-222222222222'
+    Assert-RunnerFailure { & $preflight @networkArgs -EnvironmentSubscriptionId $same } 'same subscription'
+    & $preflight @networkArgs -EnvironmentSubscriptionId $same -AllowSameSubscription 'true'
+    $callCount = $global:RunnerTestCalls.Count
+    & $preflight @networkArgs -EnvironmentSubscriptionId $other
+    $reads = @($global:RunnerTestCalls | Select-Object -Skip $callCount | Where-Object { $_.Arguments[0] -eq 'network' })
+    Assert-RunnerTest ($reads.Count -eq 5 -and @($reads | Where-Object { $same -notin $_.Arguments -or 'network-rg' -notin $_.Arguments }).Count -eq 0) 'Subnet and four DNS zones must be checked in the resolved network scope.'
+    $global:RunnerTestMode = 'missing-sql-zone'
+    Assert-RunnerFailure { & $preflight @networkArgs -EnvironmentSubscriptionId $other } 'Cannot read private DNS zone.*privatelink.sql'
+    $global:RunnerTestMode = 'success'
+    $connectArgs = @{
+        EnvironmentSubscriptionId = 'workload-sub'; EnvironmentResourceGroup = 'dev'; EnvironmentName = 'dev'
+        WorkspaceName = $resolved.synapseWorkspaceName; NetworkSubscription = 'network-sub'
+        NetworkResourceGroup = 'central'; NetworkVnetName = 'hub'; EndpointSubnetName = 'pe-subnet'
+    }
+    & $connectivity @connectArgs
     $workspaceLookup = @($global:RunnerTestCalls | Where-Object { ($_.Arguments -join ' ') -match '^synapse workspace show' })[0]
     Assert-RunnerTest ('syn-syn-dev-generated123' -in $workspaceLookup.Arguments) 'Private connectivity did not query the template-generated workspace.'
+    Assert-RunnerTest (($workspaceLookup.Arguments -join ' ') -match '--subscription workload-sub') 'Workspace lookup used the wrong subscription.'
     $deploy = @($global:RunnerTestCalls | Where-Object { ($_.Arguments -join ' ') -match '^deployment group create' })[0]
     Assert-RunnerTest ($deploy.Body.parameters.storageAccountId.value -eq '/storage/dev') 'Storage ID was not resolved from the workspace.'
     Assert-RunnerTest ($deploy.Body.parameters.synapseWorkspaceId.value -eq '/workspaces/dev') 'Workspace ID was not preserved.'
-    Assert-RunnerTest ($deploy.Body.parameters.privateEndpointSubnetId.value -eq '/subnets/private') 'Shared endpoint subnet was not used.'
-    Assert-RunnerTest ($deploy.Body.parameters.privateDnsZoneIds.value.sql -eq '/zones/sql') 'Shared SQL private DNS zone was not passed.'
+    Assert-RunnerTest (($deploy.Arguments -join ' ') -match '--subscription network-sub --resource-group central') 'Endpoint/DNS deployment used the wrong scope.'
+    Assert-RunnerTest ($deploy.Body.parameters.location.value -eq 'westus' -and $deploy.Body.parameters.networkVnetName.value -eq 'hub' -and $deploy.Body.parameters.endpointSubnetName.value -eq 'pe-subnet') 'Endpoints must use the existing shared subnet and its VNet region.'
     $parametersPath = @($deploy.Arguments | Where-Object { $_ -like '@*' })[0].Substring(1)
     Assert-RunnerTest (-not (Test-Path -LiteralPath $parametersPath)) 'Connectivity parameter file was not cleaned up.'
 
-    foreach ($mode in @('shared-access-denied', 'shared-deployment-missing')) {
-        $global:RunnerTestMode = $mode
-        $callCount = $global:RunnerTestCalls.Count
-        Assert-RunnerFailure {
-            & (Join-Path $scripts 'Set-SynapsePrivateConnectivity.ps1') -RunnerResourceGroup shared `
-                -EnvironmentResourceGroup dev -EnvironmentName dev -WorkspaceName $resolved.synapseWorkspaceName
-        } "Cannot read shared deployment 'shared-runner' in resource group 'shared'.*Azure CLI error above.*environment deployment identity Microsoft.Resources/deployments/read.*only if the deployment is confirmed missing"
-        Assert-RunnerTest ($global:RunnerTestCalls.Count -eq $callCount + 1) "Connectivity continued after failed shared deployment lookup ($mode)."
-    }
+    $global:RunnerTestMode = 'network-access-denied'
+    $callCount = $global:RunnerTestCalls.Count
+    Assert-RunnerFailure { & $connectivity @connectArgs } "Cannot resolve the location of VNet 'hub'"
+    Assert-RunnerTest ($global:RunnerTestCalls.Count -eq $callCount + 2) 'Connectivity continued after failed network lookup.'
     $global:RunnerTestMode = 'success'
 
     $env:RUNNER_ADMIN_PASSWORD = 'unit-test-password'
@@ -333,7 +363,7 @@ try {
     Assert-RunnerTest ($promotion -notmatch 'runner-resource-group') 'Deploy still exposes or forwards a runner resource group input.'
     $environmentWorkflow = Get-Content (Join-Path $root '.github\workflows\deploy-environment.yml') -Raw
     Assert-RunnerTest ($environmentWorkflow -notmatch 'runner-resource-group') 'Environment deployment still accepts a runner resource group input.'
-    Assert-RunnerTest ($environmentWorkflow.Contains($resolution)) 'Private connectivity does not read the runner resource group directly from GitHub variables.'
+    Assert-RunnerTest ($environmentWorkflow -notmatch 'RUNNER_RESOURCE_GROUP') 'Private endpoint deployment must not depend on runner bootstrap.'
     $validation = Get-Content (Join-Path $root '.github\workflows\validate.yml') -Raw
     Assert-RunnerTest ($validation -match 'runs-on: ubuntu-latest' -and $validation -notmatch 'runs-on: \[self-hosted') 'PR validation moved onto the trusted runner.'
 
@@ -350,7 +380,7 @@ try {
         Assert-RunnerTest (-not $nic[0].properties.ipConfigurations[0].properties.PSObject.Properties['publicIPAddress']) 'VM NIC has a public IP.'
         $runnerSubnet = @($vnet.properties.subnets | Where-Object name -EQ 'runner')[0]
         Assert-RunnerTest ($runnerSubnet.properties.defaultOutboundAccess -eq $false -and $null -ne $runnerSubnet.properties.natGateway.id) 'Runner subnet lacks explicit NAT egress.'
-        Assert-RunnerTest ($template.variables.zones.Count -eq 4) 'Expected four shared private DNS zones.'
+        Assert-RunnerTest (@($template.resources | Where-Object type -like 'Microsoft.Network/privateDnsZones*').Count -eq 0) 'Runner bootstrap must not create DNS zones or links.'
     }
     if ($CompiledConnectivityTemplate) {
         $template = Get-Content -LiteralPath $CompiledConnectivityTemplate -Raw | ConvertFrom-Json
