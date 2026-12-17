@@ -132,6 +132,21 @@ stages:
                       -Offline
                     pwsh: true
 
+                - task: AzureCLI@2
+                  displayName: Verify network subscription, subnet and DNS zones
+                  inputs:
+                    azureSubscription: ${{ parameters.serviceConnection }}
+                    scriptType: pscore
+                    scriptLocation: scriptPath
+                    scriptPath: $(Build.SourcesDirectory)\scripts\Test-SynapseNetworkTarget.ps1
+                    arguments: >-
+                      -EnvironmentSubscriptionId "${{ parameters.subscriptionId }}"
+                      -NetworkSubscription "$(networkSubscription)"
+                      -NetworkResourceGroup "$(networkResourceGroup)"
+                      -NetworkVnetName "$(networkVnetName)"
+                      -EndpointSubnetName "$(networkEndpointSubnet)"
+                      -AllowSameSubscription "$(allowSameSubscriptionNetwork)"
+
                 - ${{ if eq(parameters.isRollback, true) }}:
                     - task: AzureCLI@2
                       displayName: Select and verify rollback candidate
@@ -202,7 +217,11 @@ stages:
                     scriptLocation: scriptPath
                     scriptPath: $(Build.SourcesDirectory)\scripts\Set-SynapsePrivateConnectivity.ps1
                     arguments: >-
-                      -RunnerResourceGroup "$(runnerResourceGroup)"
+                      -NetworkSubscription "$(networkSubscription)"
+                      -NetworkResourceGroup "$(networkResourceGroup)"
+                      -NetworkVnetName "$(networkVnetName)"
+                      -EndpointSubnetName "$(networkEndpointSubnet)"
+                      -EnvironmentSubscriptionId "${{ parameters.subscriptionId }}"
                       -EnvironmentResourceGroup "${{ parameters.resourceGroupName }}"
                       -EnvironmentName "${{ parameters.environmentName }}"
                       -WorkspaceName "$(synapseWorkspaceName)"

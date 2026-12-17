@@ -22,12 +22,6 @@ param tags object = {
 
 var suffix = uniqueString(resourceGroup().id)
 var vmName = '${namePrefix}-${take(suffix, 4)}'
-var zones = [
-  { key: 'blob', name: 'privatelink.blob.${environment().suffixes.storage}' }
-  { key: 'dfs', name: 'privatelink.dfs.${environment().suffixes.storage}' }
-  { key: 'dev', name: 'privatelink.dev.azuresynapse.net' }
-  { key: 'sql', name: 'privatelink.sql.azuresynapse.net' }
-]
 
 resource natIp 'Microsoft.Network/publicIPAddresses@2024-05-01' = {
   name: '${namePrefix}-nat-ip'
@@ -105,6 +99,7 @@ resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' = {
         }
       }
       {
+        // Retain the legacy subnet so an incremental runner redeploy does not remove it.
         name: 'private-endpoints'
         properties: {
           addressPrefix: endpointSubnetPrefix
@@ -201,30 +196,7 @@ resource vm 'Microsoft.Compute/virtualMachines@2024-11-01' = {
   }
 }
 
-resource dnsZones 'Microsoft.Network/privateDnsZones@2020-06-01' = [for zone in zones: {
-  name: zone.name
-  location: 'global'
-  tags: tags
-}]
-
-resource dnsLinks 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2020-06-01' = [for (zone, index) in zones: {
-  parent: dnsZones[index]
-  name: '${namePrefix}-link'
-  location: 'global'
-  properties: {
-    registrationEnabled: false
-    virtualNetwork: { id: vnet.id }
-  }
-}]
-
 output vmName string = vm.name
 output vmResourceId string = vm.id
 output location string = location
 output vnetId string = vnet.id
-output privateEndpointSubnetId string = '${vnet.id}/subnets/private-endpoints'
-output privateDnsZoneIds object = {
-  blob: dnsZones[0].id
-  dfs: dnsZones[1].id
-  dev: dnsZones[2].id
-  sql: dnsZones[3].id
-}

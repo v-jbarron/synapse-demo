@@ -1,12 +1,28 @@
 targetScope = 'resourceGroup'
 
-param location string = 'westus3'
 @allowed(['dev', 'test', 'prod'])
 param environmentName string
 param storageAccountId string
 param synapseWorkspaceId string
-param privateEndpointSubnetId string
-param privateDnsZoneIds object
+param networkVnetName string
+param location string
+@minLength(1)
+param endpointSubnetName string
+
+resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' existing = {
+  name: networkVnetName
+}
+resource subnet 'Microsoft.Network/virtualNetworks/subnets@2024-05-01' existing = {
+  parent: vnet
+  name: endpointSubnetName
+}
+
+var privateDnsZoneIds = {
+  blob: resourceId('Microsoft.Network/privateDnsZones', 'privatelink.blob.${environment().suffixes.storage}')
+  dfs: resourceId('Microsoft.Network/privateDnsZones', 'privatelink.dfs.${environment().suffixes.storage}')
+  dev: resourceId('Microsoft.Network/privateDnsZones', 'privatelink.dev.azuresynapse.net')
+  sql: resourceId('Microsoft.Network/privateDnsZones', 'privatelink.sql.azuresynapse.net')
+}
 
 var connections = [
   { name: 'blob', group: 'blob', target: storageAccountId, zone: privateDnsZoneIds.blob }
@@ -21,7 +37,7 @@ resource endpoints 'Microsoft.Network/privateEndpoints@2024-05-01' = [for connec
   location: location
   tags: { environment: environmentName, managedBy: 'bicep' }
   properties: {
-    subnet: { id: privateEndpointSubnetId }
+    subnet: { id: subnet.id }
     privateLinkServiceConnections: [
       {
         name: '${environmentName}-${connection.name}'

@@ -52,7 +52,11 @@ Both supported CI platforms use two independent build-once, promote-everywhere r
 Infrastructure and Synapse artifacts also have separate rollback entry points, so a prior artifact
 package can be republished without changing Azure resources.
 
-For Azure DevOps, source remains in GitHub. Hosted bootstrap provisions a private Windows agent
+For Azure DevOps, register the pipeline YAML from the customer's Azure Repos repository; no
+GitHub push or mirror is required. A GitHub-connected source repository is also supported.
+Configure the separate networking subscription and supply the existing endpoint subnet, VNet,
+DNS zones and runner routing per the [pre-deploy checklist](docs/pre-deploy-checklist.md).
+Hosted bootstrap provisions a private Windows agent
 using the shared VM/network templates; deployment/publication and both rollback paths run on
 that protected pool. Packaging and PR validation remain hosted. Follow the
 [ADO setup procedure](docs/deployment-runbook.md#deploying-via-azure-devops) for pool permissions,
