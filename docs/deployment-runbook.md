@@ -416,8 +416,10 @@ runner queue wait.
   still GitHub-hosted. Record these live results separately; offline tests cannot prove them.
 - Do not disable public access merely because these runner tests pass. Synapse runtime-to-storage
   access, other users/tools, and any Key Vault dependencies need their own validation first.
-- Keep the VM running for unattended jobs. If explicitly deallocated for savings, restart it
-  before queuing work. VM deallocation does not stop Bastion, NAT or private endpoint charges.
+- Keep the VM running for unattended jobs. Azure DevOps hosted bootstrap starts an existing
+  deallocated VM before running guest commands and fails explicitly if startup fails. Run bootstrap
+  before queuing artifact-only work on an offline agent. VM deallocation does not stop Bastion,
+  NAT or private endpoint charges.
   Operators own OS updates, reboots and runner maintenance; drain the runner before maintenance.
 
 #### West US 3 sizing and cost

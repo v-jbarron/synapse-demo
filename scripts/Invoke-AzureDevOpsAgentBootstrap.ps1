@@ -97,6 +97,8 @@ $outputs = $json | ConvertFrom-Json
 $agentName = $outputs.vmName.value
 $agentUri = "$baseUrl/_apis/distributedtask/pools/$poolId/agents?agentName=$([uri]::EscapeDataString($agentName))&includeCapabilities=true&includeAssignedRequest=true&api-version=7.1"
 Wait-IdleAgentPool
+az vm start --ids $outputs.vmResourceId.value --output none
+if ($LASTEXITCODE -ne 0) { throw "Cannot start shared agent VM '$agentName'; no guest commands were started." }
 $command = @{
     VmResourceId = $outputs.vmResourceId.value
     Location = $outputs.location.value
