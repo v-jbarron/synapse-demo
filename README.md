@@ -18,11 +18,12 @@ repeatable deployment pattern, not a production-hardened reference architecture 
 4. Use [docs/demo-script.md](docs/demo-script.md) to run the customer walkthrough, including
    discovery questions and cleanup.
 
-> **Validation status:** All steps in this repository have been validated offline (template
-> lint and unit-level checks). Azure what-if requires authenticated subscription access and is not
-> an offline operation. No step has been executed against a
-> live Azure subscription as part of authoring this documentation. Live validation is a customer-
-> attended activity described in the runbook and must be performed before any production claim.
+> **Validation status:** Automated checks and a live Azure DevOps `dev` deployment/publication
+> passed on 2026-12-18. The sample copy completed successfully, its five output records matched the
+> source CSV, and all five private endpoint DNS/TCP paths were verified from the runner. See the
+> [recorded evidence and limits](docs/deployment-runbook.md#recorded-azure-devops-dev-verification-2026-12-18).
+> This was a single-subscription demo with the runner and endpoints in the same VNet; it does not
+> verify the customer's two-subscription networking, production deployment, or live GitHub deployment.
 
 ## Repository map
 
