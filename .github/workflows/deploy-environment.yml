@@ -83,6 +83,10 @@ jobs:
       AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID || secrets.repository_AZURE_CLIENT_ID }}
       AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID || secrets.repository_AZURE_TENANT_ID }}
       AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID || secrets.repository_AZURE_SUBSCRIPTION_ID }}
+      NETWORK_SUBSCRIPTION: ${{ vars.NETWORK_SUBSCRIPTION || 'your-network-subscription' }}
+      NETWORK_RESOURCE_GROUP: ${{ vars.NETWORK_RESOURCE_GROUP || 'your-network-resource-group' }}
+      NETWORK_VNET_NAME: ${{ vars.NETWORK_VNET_NAME || 'your-network-vnet' }}
+      NETWORK_ENDPOINT_SUBNET: ${{ vars.NETWORK_ENDPOINT_SUBNET }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -135,6 +139,16 @@ jobs:
           tenant-id: ${{ env.AZURE_TENANT_ID }}
           subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
 
+      - name: Verify network subscription, subnet and DNS zones
+        shell: pwsh
+        env:
+          ALLOW_SAME_SUBSCRIPTION_NETWORK: ${{ vars.ALLOW_SAME_SUBSCRIPTION_NETWORK || 'false' }}
+        run: |
+          ./scripts/Test-SynapseNetworkTarget.ps1 -EnvironmentSubscriptionId $env:AZURE_SUBSCRIPTION_ID `
+            -NetworkSubscription $env:NETWORK_SUBSCRIPTION -NetworkResourceGroup $env:NETWORK_RESOURCE_GROUP `
+            -NetworkVnetName $env:NETWORK_VNET_NAME -EndpointSubnetName $env:NETWORK_ENDPOINT_SUBNET `
+            -AllowSameSubscription $env:ALLOW_SAME_SUBSCRIPTION_NETWORK
+
       - name: Select and verify rollback candidate
         if: ${{ inputs.is-rollback }}
         shell: pwsh
@@ -183,12 +197,13 @@ jobs:
       - name: Ensure private endpoints and DNS
         shell: pwsh
         env:
-          RUNNER_RESOURCE_GROUP: ${{ vars.RUNNER_RESOURCE_GROUP }}
           ENVIRONMENT_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
           DEPLOYMENT_ENVIRONMENT: ${{ inputs.environment }}
           WORKSPACE_NAME: ${{ steps.workspace.outputs.synapseWorkspaceName }}
         run: |
-          ./scripts/Set-SynapsePrivateConnectivity.ps1 -RunnerResourceGroup $env:RUNNER_RESOURCE_GROUP `
+          ./scripts/Set-SynapsePrivateConnectivity.ps1 -NetworkSubscription $env:NETWORK_SUBSCRIPTION `
+            -NetworkResourceGroup $env:NETWORK_RESOURCE_GROUP -NetworkVnetName $env:NETWORK_VNET_NAME `
+            -EndpointSubnetName $env:NETWORK_ENDPOINT_SUBNET -EnvironmentSubscriptionId $env:AZURE_SUBSCRIPTION_ID `
             -EnvironmentResourceGroup $env:ENVIRONMENT_RESOURCE_GROUP `
             -EnvironmentName $env:DEPLOYMENT_ENVIRONMENT -WorkspaceName $env:WORKSPACE_NAME
 

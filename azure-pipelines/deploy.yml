@@ -36,6 +36,7 @@ trigger:
       - scripts/Invoke-AzureDevOpsAgentBootstrap.ps1
       - scripts/Invoke-RunnerManagedCommand.ps1
       - scripts/Set-SynapsePrivateConnectivity.ps1
+      - scripts/Test-SynapseNetworkTarget.ps1
       - scripts/Test-RunnerPrivateConnectivity.ps1
       - scripts/Get-SynapseDeploymentOutputs.ps1
       - scripts/New-SynapseReleasePackage.ps1
