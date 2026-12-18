@@ -369,6 +369,13 @@ zone groups in the network RG, in the VNet's actual region. Synapse and its defa
 account stay in their workload subscription. Check that `pe-<environment>-*` names in the
 network RG are available or already belong to this deployment.
 
+**Network-team-owned endpoints:** The connectivity script creates or updates endpoints and DNS
+zone groups; it has no verify-only mode. Different endpoint names can result in an additional set,
+and matching names can cause existing resources to be managed. Do not run infrastructure deployment
+against network-team-owned endpoints without their approval. If the existing workspace, storage,
+deployment outputs and publishing permissions are ready, verify the five endpoint targets and
+approvals, intended DNS IPs and runner connectivity, then use artifact publication only.
+
 **Existing environments:** Incremental deployment does not move or delete the old endpoints,
 zones or VNet links. Coordinate DNS cutover with the network team: runner-linked legacy zones
 can mask the new records. Verify each endpoint is Approved and that the runner resolves each
@@ -409,8 +416,10 @@ runner queue wait.
   still GitHub-hosted. Record these live results separately; offline tests cannot prove them.
 - Do not disable public access merely because these runner tests pass. Synapse runtime-to-storage
   access, other users/tools, and any Key Vault dependencies need their own validation first.
-- Keep the VM running for unattended jobs. If explicitly deallocated for savings, restart it
-  before queuing work. VM deallocation does not stop Bastion, NAT or private endpoint charges.
+- Keep the VM running for unattended jobs. Azure DevOps hosted bootstrap starts an existing
+  deallocated VM before running guest commands and fails explicitly if startup fails. Run bootstrap
+  before queuing artifact-only work on an offline agent. VM deallocation does not stop Bastion,
+  NAT or private endpoint charges.
   Operators own OS updates, reboots and runner maintenance; drain the runner before maintenance.
 
 #### West US 3 sizing and cost
@@ -963,8 +972,9 @@ require read access to the target subscription but make no changes.
 ## Live validation
 
 Live validation is the customer-attended step of actually running the pipeline end-to-end against
-a real subscription and confirming the workspace is reachable and functional. This has **not** been
-performed as part of producing this documentation. Recommended live validation checklist:
+a real subscription and confirming the workspace is reachable and functional. The recorded demo
+verification below does not replace validation in the customer's own environment.
+Recommended live validation checklist:
 
 1. Run the deploy pipeline (either platform) against the `dev` environment.
 2. Confirm the Synapse workspace and Synapse Studio are reachable (`https://<workspace>.dev.azuresynapse.net`
@@ -974,6 +984,34 @@ performed as part of producing this documentation. Recommended live validation c
 4. Execute the sample notebook/SQL script from `synapse/` and confirm expected row counts/output.
 5. Confirm diagnostic logs are flowing to Log Analytics (if enabled).
 6. Record the environment, region, and commit SHA validated, for the customer's records.
+
+### Recorded Azure DevOps dev verification (2026-12-18)
+
+The approved demo test ran in West US 3 against the existing `dev` workspace and storage account.
+The deployed ADO commit was `481a778f0078fb1eab114245ddb0344705e379db`; its code matched
+[GitHub sharing commit 1254f08](https://github.com/v-jbarron/synapse-demo/commit/1254f08),
+with only `azure-pipelines/templates/variables.yml` changed to select the demo resources and
+explicitly enable the single-subscription test exception. Subsequent documentation-only commits
+do not change that tested implementation. ADO evidence links require access to the project.
+
+| Check | Recorded result |
+|---|---|
+| ADO hosted validation | [Run 34](https://dev.azure.com/DFPItest/DFPItesting/_build/results?buildId=34): succeeded |
+| ADO infrastructure deployment | [Run 35](https://dev.azure.com/DFPItest/DFPItesting/_build/results?buildId=35): bootstrap, immutable packaging, authenticated what-if, deployment, endpoint configuration and private preflight succeeded |
+| ADO artifact publication | [Run 36](https://dev.azure.com/DFPItest/DFPItesting/_build/results?buildId=36): packaging, seed upload, publication and smoke checks succeeded on the same ADO commit |
+| Sample execution | `PL_CopyRawToCurated` run `7614e672-fb0b-11f1-8776-7ced8d7f2f3e`: Succeeded; copy activity wrote one file |
+| Data acceptance | Read `curated/sample/sample_customers.csv` from the runner; all five records and column names matched `sample/raw/sample_customers.csv`, not merely an accepted run ID |
+| Private connectivity | All five endpoints were Approved and targeted the intended workspace/storage subresources; runner DNS matched their NIC IPs and TCP passed on blob/dfs/Dev 443 and Sql/SqlOnDemand 1433 |
+| Bootstrap correction | The live test exposed guest commands being attempted on a deallocated VM. Bootstrap now starts the VM first and stops on startup failure; 152 local ADO checks passed, including regression cases |
+
+The idle runner's OS disk was converted from `Standard_LRS` to the required `StandardSSD_LRS`
+before the successful deployment, following the documented migration procedure.
+
+**Limits:** Workload, networking and runner used one subscription; endpoints and runner used
+the same VNet. This does not validate cross-subscription RBAC, cross-VNet routing/DNS, Kim's
+resources, test/prod promotion, rollback, or a live GitHub deployment. The connectivity script
+still has no verify-only mode for network-team-owned endpoints. Validate those paths separately;
+do not describe this result as production readiness or customer-environment acceptance.
 
 ## Troubleshooting
 

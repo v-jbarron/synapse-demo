@@ -42,6 +42,11 @@ Complete these items before the first pipeline run. Details are in
 
 ## 4. First run
 
+- [ ] Confirm endpoint ownership with the network team. Infrastructure deployment creates or updates
+      endpoints and DNS zone groups; there is no verify-only mode. Do not run it against
+      network-team-owned endpoints without approval. For an existing environment with the required
+      deployment outputs and publishing permissions, verify all five endpoint targets/approvals and
+      runner connectivity, then use artifact publication only.
 - [ ] If the runner VNet is new, run `deploy-runner.yml` first so the network team can configure
       peering/routing and private DNS resolution from that VNet before workload deployment.
 - [ ] Run `deploy.yml` with `deploymentTarget = dev`. Confirm Bootstrap, Package and Deploy - dev succeed.

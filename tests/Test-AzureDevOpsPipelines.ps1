@@ -211,10 +211,12 @@ $global:AdoBootstrapDeploymentCount++
 '@ | Set-Content (Join-Path $bootstrapDirectory 'Deploy-SharedRunner.ps1')
     @'
 param($VmResourceId, $Location, $Name, $ScriptPath, $Parameters, $ProtectedParameters, $TimeoutSeconds)
+if (-not $global:AdoBootstrapVmStarted) { throw 'Guest command ran before the shared agent VM was started.' }
 $global:AdoBootstrapCommands.Add(@{ Name = $Name; ScriptPath = $ScriptPath; Parameters = $Parameters; ProtectedParameters = $ProtectedParameters })
 '@ | Set-Content (Join-Path $bootstrapDirectory 'Invoke-RunnerManagedCommand.ps1')
     $global:AdoBootstrapCommands = [Collections.Generic.List[object]]::new()
     $global:AdoBootstrapDeploymentCount = 0
+    $global:AdoBootstrapVmStarted = $false
     $global:AdoBootstrapMode = 'online'
     $global:AdoBootstrapHeaders = [Collections.Generic.List[string]]::new()
     $standardPackageRow = "<tr>`n<td>Windows x64</td>`n<td><a href=`"https://download.agent.dev.azure.com/agent/5.0.0/vsts-agent-win-x64-5.0.0.zip`" rel=`"nofollow`">vsts-agent-win-x64-5.0.0.zip</a></td>`n<td>$('cd' * 32)</td>`n</tr>"
@@ -231,6 +233,14 @@ $global:AdoBootstrapCommands.Add(@{ Name = $Name; ScriptPath = $ScriptPath; Para
     }
     function global:az {
         $global:LASTEXITCODE = 0
+        if (($args -join ' ') -eq 'vm start --ids /vm/test --output none') {
+            if ($global:AdoBootstrapMode -eq 'vm-start-failed') {
+                $global:LASTEXITCODE = 1
+                return
+            }
+            $global:AdoBootstrapVmStarted = $true
+            return
+        }
         '{"vmName":{"value":"private-agent"},"vmResourceId":{"value":"/vm/test"},"location":{"value":"westus3"}}'
     }
     function global:Invoke-RestMethod {
@@ -272,6 +282,7 @@ $global:AdoBootstrapCommands.Add(@{ Name = $Name; ScriptPath = $ScriptPath; Para
     $bootstrapScript = Join-Path $bootstrapDirectory 'Invoke-AzureDevOpsAgentBootstrap.ps1'
     $bootstrapParameters = @{ OrganizationUrl = 'https://dev.azure.com/example'; PoolName = 'synapse-private'; ResourceGroupName = 'shared' }
     & $bootstrapScript @bootstrapParameters
+    Assert-Ado $global:AdoBootstrapVmStarted 'Bootstrap did not start the shared agent VM.'
     Assert-Ado ($global:AdoBootstrapCommands.Count -eq 3) 'Bootstrap did not execute prerequisites, installation, and registration.'
     Assert-Ado ($global:AdoBootstrapCommands[0].Parameters.RunnerInstall -eq 'None') 'Bootstrap did not select prerequisites-only mode.'
     Assert-Ado ($global:AdoBootstrapCommands[1].Parameters.Sha256 -eq ('ab' * 32)) 'Official hyphenated SHA256 was not normalized.'
@@ -282,6 +293,11 @@ $global:AdoBootstrapCommands.Add(@{ Name = $Name; ScriptPath = $ScriptPath; Para
     $global:AdoBootstrapMode = 'busy-once'
     & $bootstrapScript @bootstrapParameters
     Assert-Ado ($global:AdoBootstrapMode -eq 'online' -and $global:AdoBootstrapDeploymentCount -eq 2) 'Bootstrap did not resume after assigned work drained.'
+    $global:AdoBootstrapMode = 'vm-start-failed'
+    $global:AdoBootstrapVmStarted = $false
+    $global:AdoBootstrapCommands.Clear()
+    Assert-AdoFailure { & $bootstrapScript @bootstrapParameters } 'Cannot start shared agent VM'
+    Assert-Ado ($global:AdoBootstrapCommands.Count -eq 0) 'VM start failure reached guest commands.'
     $global:AdoBootstrapCommands.Clear()
     $global:AdoBootstrapMode = 'package-not-found'
     & $bootstrapScript @bootstrapParameters
